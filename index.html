@@ -144,6 +144,8 @@ table.grid{border-collapse:separate;border-spacing:0;width:100%;min-width:460px}
 .cell.close{background:var(--close-bg);color:var(--close-fg)}
 .cell.mid{background:var(--mid-bg);color:var(--mid-fg)}
 .cell.pto{background:var(--pto-bg);color:var(--pto-fg)}
+.cell.pto.unpaid{background:transparent;box-shadow:inset 0 0 0 1px var(--pto-bg)}
+.cell.hol{background:repeating-linear-gradient(135deg,var(--surface-2) 0 6px,transparent 6px 12px);color:var(--muted)}
 .cell.off{color:var(--off-fg)}
 .cell.off:hover{background:var(--surface-2)}
 .cell.flag{box-shadow:inset 0 0 0 2px var(--bad)}
@@ -207,6 +209,7 @@ textarea{font-family:var(--font-mono);font-size:12px;min-height:180px;resize:ver
 .limit .field{margin-bottom:8px}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .xchip{display:inline-flex;align-items:center;gap:4px;font-size:13px;font-family:var(--font-mono);padding:3px 4px 3px 10px;border-radius:999px;background:var(--pto-bg);color:var(--pto-fg)}
+.xchip.unpaid{background:transparent;box-shadow:inset 0 0 0 1px var(--pto-bg);color:var(--ink)}
 .xchip button{border:0;background:transparent;width:22px;height:22px;border-radius:50%;color:inherit}
 .check{display:flex;align-items:center;gap:8px;font-size:14px}
 
@@ -256,6 +259,7 @@ textarea{font-family:var(--font-mono);font-size:12px;min-height:180px;resize:ver
 .opt.close{background:var(--close-bg);color:var(--close-fg)}
 .opt.mid{background:var(--mid-bg);color:var(--mid-fg)}
 .opt.pto{background:var(--pto-bg);color:var(--pto-fg)}
+.opt.hol{background:var(--surface-2);color:var(--muted)}
 .opt[aria-pressed="true"]{border-color:var(--ink)}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(100px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:14px;z-index:30;max-width:calc(100% - 32px)}
 .empty{text-align:center;padding:32px 16px}
@@ -295,9 +299,14 @@ textarea{font-family:var(--font-mono);font-size:12px;min-height:180px;resize:ver
 for (const t of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(t, e => e.preventDefault(), {passive: false});
 document.addEventListener('touchmove', e => { if (e.touches && e.touches.length > 1) e.preventDefault(); }, {passive: false});
 const KEY = 'shiftPlanner.v1';
-const APP_VERSION = '2026.11.26-0025';
+const APP_VERSION = '2026.12.02-0002';
 /* Newest first. tools/stamp_version.py fills in v: 'NEXT' with the release version when publishing. */
 const CHANGELOG = [
+  {v: '2026.12.02-0002', items: [
+    'Clear week: empty every shift for a week and start fresh (next to Shuffle).',
+    'Time off now has a type: vacation, personal and floating holiday are paid days, so full-timers still get their usual days off. Unpaid counts as one of their days off.',
+    'New Holidays card in Rules: mark the store closed (paid or unpaid) or open with holiday shift times.'
+  ]},
   {v: '2026.11.26-0025', items: [
     'Manager weekends can now repeat every 2 to 6 weeks: set the number of weekend groups in Rules. Two groups works exactly as before.',
     'The associate weekend rotation now says how often each person gets a weekend off.'
@@ -319,7 +328,13 @@ const SEEN_KEY = 'shiftPlanner.seenVersion';
 const DAYS = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
 const DAYS_LONG = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
 const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-const LABEL = {open:'Open', close:'Close', mid:'Mid', off:'Off', pto:'PTO'};
+const LABEL = {open:'Open', close:'Close', mid:'Mid', off:'Off', pto:'PTO', hol:'Closed'};
+/* Time off types. Paid types count as a paid day (a full-timer still gets their usual days off);
+   unpaid counts as one of their days off. */
+const TO_TYPES = [['vacation', 'Vacation', 'VAC'], ['personal', 'Personal', 'PERS'], ['floating', 'Floating holiday', 'FLOAT'], ['unpaid', 'Unpaid', 'UNPAID']];
+const TO_NAME = Object.fromEntries(TO_TYPES.map(t => [t[0], t[1]])), TO_SHORT = Object.fromEntries(TO_TYPES.map(t => [t[0], t[2]]));
+const toTypeOf = (person, date) => (person.timeOffType && person.timeOffType[date]) || 'vacation';
+const holidayOn = date => (S.holidays || []).find(h => h.date === date) || null;
 const LOCK_SVG = '<svg class="lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-label="locked"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
 const uid = () => Math.random().toString(36).slice(2, 10);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -528,7 +543,7 @@ function buildCtx(ws) {
   const prev = S.weeks[addDays(ws, -7)], prev2 = S.weeks[addDays(ws, -14)];
   const dates = DAYS.map((_, d) => addDays(ws, d));
   const P = S.people.map(p => {
-    const allowed = [], reason = [], custom = [];
+    const allowed = [], reason = [], custom = [], ptoType = [], holTimes = [];
     let pto = 0;
     for (let d = 0; d < 7; d++) {
       let a = ['off', 'open', 'close', 'mid'], r = '', c = null;
@@ -549,7 +564,11 @@ function buildCtx(ws) {
         if (offWeek && (d === 5 || d === 6)) { a = ['off']; r = 'on their weekend off (group ' + p.modGroup + ')'; }
         else if (afterOff && (d === 0 || d === midOff)) { a = ['off']; r = d === 0 ? 'finishing their weekend off' : 'on their set weekday off'; }
       }
-      if (p.timeOff.includes(dates[d])) { a = ['pto']; r = 'on time off'; pto++; }
+      const hol = holidayOn(dates[d]);
+      if (hol && hol.closed) { a = ['hol']; r = 'store closed for ' + (hol.name || 'a holiday'); if (hol.paid) pto++; ptoType.push(null); }
+      else if (p.timeOff.includes(dates[d])) { const tt = toTypeOf(p, dates[d]); a = ['pto']; r = 'on ' + TO_NAME[tt].toLowerCase() + ' time off'; if (tt !== 'unpaid') pto++; ptoType.push(tt); }
+      else ptoType.push(null);
+      holTimes.push(hol && !hol.closed ? hol : null);
       allowed.push(a); reason.push(r); custom.push(c);
     }
     const workable = allowed.filter(a => a.some(isWork)).length;
@@ -557,7 +576,7 @@ function buildCtx(ws) {
     const pc = prev && prev.cells[p.id], pc2 = prev2 && prev2.cells[p.id];
     return {
       id: p.id, name: p.name, role: p.role, isMod: MGR(p.role), isAbom: NOHOURS(p.role), type: p.type, maxHours: +p.maxHours || 0, maxDays: +p.daysPerWeek || 0,
-      allowed, reason, custom,
+      allowed, reason, custom, ptoType, holTimes,
       workable,
       target: p.type === 'FT' ? Math.min(Math.max(0, (+p.daysPerWeek || 0) - pto), workable) : null,
       carry: pc ? trailing(pc) : 0,
@@ -577,12 +596,17 @@ function buildCtx(ws) {
   // Are there enough closing slots (max closers x 7) for every full-timer to close twice?
   const maxC = S.settings.maxClose == null ? 3 : S.settings.maxClose;
   const closeRoom = !maxC || 7 * maxC >= 2 * P.filter(p => p.type === 'FT' && p.target >= 4 && p.closable >= 2).length;
-  return {ws, wi, par, modOff, modOffPrev, offSet, dates, P, hasPrev: !!prev, closeRoom};
+  const closed = dates.map(dt => { const h = holidayOn(dt); return !!(h && h.closed); });
+  const holidays = dates.map(holidayOn);
+  return {ws, wi, par, modOff, modOffPrev, offSet, dates, P, hasPrev: !!prev, closeRoom, closed, holidays};
 }
 const kindOf = (p, d, v) => v === 'mopen' ? 'open' : v === 'custom' ? (p.custom[d] ? p.custom[d].countsAs : 'mid') : isExtra(v) ? (EXTRA[v] ? EXTRA[v].countsAs : 'mid') : v;
 const baseOf = (p, d, v) => isExtra(v) ? kindOf(p, d, v) : v;
 function timesFor(p, d, v, modOpenerId) {
   const T = S.shifts[d === 0 ? 'sun' : d === 6 ? 'sat' : 'weekday'];
+  const H = p.holTimes && p.holTimes[d];
+  if (H && (v === 'mopen' || v === 'open')) return [H.openStart, H.openEnd];
+  if (H && v === 'close') return [H.closeStart, H.closeEnd];
   if (v === 'mopen') return T.modOpen;
   if (v === 'open') return T.open;
   if (v === 'close') return p.isMod ? T.modClose : T.close;
@@ -606,6 +630,7 @@ function evaluate(ctx, cells, explain) {
   const P = ctx.P, n = P.length;
   const mo = modOpeners(ctx, cells);
   for (let d = 0; d < 7; d++) {
+    if (ctx.closed[d]) continue;
     let o = 0, c = 0, m = 0, modC = false, modCn = 0, mopen = 0, mopenBy = null;
     for (let i = 0; i < n; i++) {
       const p = P[i], k = kindOf(p, d, cells[p.id][d]);
@@ -769,6 +794,8 @@ function normalizeWeek(ctx, wk) {
     if (!wk.cells[p.id]) wk.cells[p.id] = p.allowed.map(a => a[0] === 'pto' ? 'pto' : 'off');
     if (!wk.locks[p.id]) wk.locks[p.id] = [false, false, false, false, false, false, false];
     for (let d = 0; d < 7; d++) {
+      if (p.allowed[d][0] === 'hol') { wk.cells[p.id][d] = 'hol'; wk.locks[p.id][d] = false; }
+      else if (wk.cells[p.id][d] === 'hol') wk.cells[p.id][d] = 'off';
       if (p.allowed[d][0] === 'pto' && !wk.locks[p.id][d]) wk.cells[p.id][d] = 'pto';
       if (wk.cells[p.id][d] === 'custom' && !p.custom[d]) wk.cells[p.id][d] = 'off';
       if (isExtra(wk.cells[p.id][d]) && !EXTRA[wk.cells[p.id][d]]) wk.cells[p.id][d] = 'off';
@@ -861,20 +888,23 @@ function weekBar(withActions) {
     </div>
     ${withActions ? `<div class="actions">
       <button class="btn primary" data-act="shuffle" ${UI.busy ? 'disabled' : ''}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>${UI.busy ? 'Shuffling…' : 'Shuffle'}</button>
+      <button class="btn" data-act="clear-ask" ${S.weeks[UI.week] ? '' : 'hidden'}>Clear week</button>
     </div>` : ''}
   </div>`;
 }
+function clearConfirm() { return UI.confirmClear && S.weeks[UI.week] ? `<div class="banner bad"><div class="confirm" style="margin:0"><span>Clear every shift for ${weekLabel(UI.week)}, including locked ones?</span><button class="btn danger small" data-act="clear-week">Clear week</button><button class="btn small" data-act="clear-cancel">Cancel</button></div></div>` : ''; }
 function infoChips(ctx) {
   const off = [...ctx.offSet].map(id => personById(id)).filter(Boolean).map(p => esc(p.name));
   return `<div class="info">
     <span class="chip">Weekend off (Sat + next Sun): <b>${off.length ? off.join(', ') : 'nobody'}</b></span>
     <span class="chip">${esc(ANYS())} off Fri–Sat: <b>Group ${ctx.modOff}</b></span>
+    ${ctx.holidays.map((x, d) => x ? `<span class="chip" style="color:var(--accent-text)">${esc(x.name || 'Holiday')} · ${DAYS[d]} · <b style="color:inherit">${x.closed ? (x.paid ? 'closed, paid' : 'closed, unpaid') : 'holiday hours'}</b></span>` : '').join('')}
     <span class="chip">${ctx.hasPrev ? 'Streaks include last week' : 'Last week not built here, so streaks start fresh'}</span>
   </div>`;
 }
 function renderSchedule() {
   const ws = UI.week, wk = S.weeks[ws];
-  let h = banners() + weekBar(true);
+  let h = banners() + weekBar(true) + clearConfirm();
   if (!wk) {
     const ctx = buildCtx(ws);
     return h + infoChips(ctx) + `<div class="card empty"><h2>No schedule for this week yet</h2><p>Press Shuffle to build one that follows your rules. You can adjust any shift afterwards.</p><button class="btn primary" data-act="shuffle">Shuffle</button></div>`;
@@ -893,17 +923,17 @@ function renderSchedule() {
   h += infoChips(ctx);
   h += `<div class="info">${rules.length ? `<span class="chip bad"><b style="color:inherit">${rules.length}</b> rule${rules.length === 1 ? '' : 's'} broken</span>` : `<span class="chip good">All rules met</span>`}${notes.length ? `<span class="chip warn">${notes.length} note${notes.length === 1 ? '' : 's'}</span>` : ''}<span class="chip ${overBy > 0 ? 'warn' : ''}">Team hours: <b${overBy > 0 ? ' style="color:inherit"' : ''}>${fmtH(teamHours)}</b>${budget ? ` of ${fmtH(budget)} · ${overBy > 0 ? fmtH(overBy) + ' over' : overBy < 0 ? fmtH(-overBy) + ' under' : 'on budget'}` : ''}</span><label class="chip has-input" for="wk-budget">Budget <input type="number" id="wk-budget" min="0" max="5000" step="0.5" inputmode="decimal" placeholder="none" value="${budget == null ? '' : budget}" data-chg="budget-week" aria-label="Hours budget for this week"></label>${Object.values(wk.locks).some(r => r.some(Boolean)) ? `<button class="btn small" data-act="unlock-all">Unlock all</button>` : ''}</div>`;
   h += `<div class="gridwrap"><table class="grid"><thead><tr><th class="namecol">Team</th>`;
-  DAYS.forEach((dn, d) => { h += `<th class="${flagDay.has(d) ? 'flag' : ''}">${dn}<small>${shortDate(ctx.dates[d]).split(' ')[1]}</small></th>`; });
+  DAYS.forEach((dn, d) => { h += `<th class="${flagDay.has(d) ? 'flag' : ''}">${dn}<small>${shortDate(ctx.dates[d]).split(' ')[1]}</small>${ctx.holidays[d] ? `<small style="color:var(--accent-text)">${ctx.closed[d] ? 'Closed' : 'Holiday'}</small>` : ''}</th>`; });
   h += `</tr></thead><tbody>`;
   ctx.P.forEach((p, i) => {
     const per = S.people[i];
     h += `<tr><th class="namecol"><div class="pname ${flagRow.has(p.id) ? 'flag' : ''}">${esc(p.name)}${p.isMod ? `<span class="tag">${esc(SHORT(RN(p.role)))}${per.modGroup === 'none' ? '' : ' ' + esc(per.modGroup)}</span>` : ''}${p.type === 'PT' ? '<span class="tag">PT</span>' : ''}</div><div class="pmeta">${fmtH(ps[i].h)}h / ${p.maxHours}</div></th>`;
     for (let d = 0; d < 7; d++) {
       const v = wk.cells[p.id][d], k = kindOf(p, d, v), t = isWork(v) ? timesFor(p, d, v, ds[d].moId) : null;
-      let label = LABEL[k] || 'Off';
+      let label = v === 'pto' && p.ptoType[d] ? TO_SHORT[p.ptoType[d]] : LABEL[k] || 'Off';
       let moMark = false;
       if (v === 'mopen') { if (ANY().length <= 5) label = ANY(); else moMark = true; }
-      const cls = v === 'pto' ? 'pto' : isWork(v) ? k : 'off';
+      const cls = v === 'hol' ? 'hol' : v === 'pto' ? (p.ptoType[d] === 'unpaid' ? 'pto unpaid' : 'pto') : isWork(v) ? k : 'off';
       h += `<td><button class="cell ${cls} ${flagCell.has(p.id + ':' + d) ? 'flag' : ''}" data-act="cell" data-pid="${p.id}" data-d="${d}" aria-label="${esc(p.name)} ${DAYS_LONG[d]}: ${label}${t ? ' ' + fmtRange(t[0], t[1]) : ''}">${v === 'custom' ? '<span class="lim">*</span>' : ''}${moMark ? '<span class="lim">●</span>' : ''}${wk.locks[p.id][d] ? LOCK_SVG : ''}<span class="k">${label}</span>${t ? `<span class="t">${fmtRange(t[0], t[1])}</span>` : ''}</button></td>`;
     }
     h += `</tr>`;
@@ -991,6 +1021,17 @@ function renderRules() {
     <ul class="rot">${list.map((id, i) => { const p = personById(id); return `<li data-id="${id}" class="${off.has(id) ? 'now' : ''}"><svg class="grip" width="12" height="16" viewBox="0 0 12 16" aria-hidden="true"><g fill="currentColor"><circle cx="3" cy="3" r="1.5"/><circle cx="9" cy="3" r="1.5"/><circle cx="3" cy="8" r="1.5"/><circle cx="9" cy="8" r="1.5"/><circle cx="3" cy="13" r="1.5"/><circle cx="9" cy="13" r="1.5"/></g></svg><span class="n">${i + 1}</span><span class="who">${esc(p.name)}</span>${off.has(id) ? '<span class="now-tag">OFF THIS WEEKEND</span>' : ''}<button class="iconbtn" data-act="rot-up" data-id="${id}" aria-label="Move ${esc(p.name)} up"${i === 0 ? ' disabled' : ''}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M18 15l-6-6-6 6"/></svg></button><button class="iconbtn" data-act="rot-down" data-id="${id}" aria-label="Move ${esc(p.name)} down"${i === list.length - 1 ? ' disabled' : ''}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M6 9l6 6 6-6"/></svg></button></li>`; }).join('') || '<li class="muted">No associates in the rotation. Turn it on in each person\'s profile.</li>'}</ul>
     ${list.length && st.assocOffPerWeekend > 0 ? `<p class="small muted" style="margin:8px 0 0">With ${list.length} ${list.length === 1 ? 'person' : 'people'} and ${st.assocOffPerWeekend} off each weekend, each associate gets a weekend off every ${Math.ceil(list.length / Math.min(st.assocOffPerWeekend, list.length))} weeks.</p>` : ''}
     <div class="confirm"><button class="btn small" data-act="rot-back">Previous person's turn</button><button class="btn small" data-act="rot-fwd">Next person's turn</button></div></div>`;
+  const hols = (S.holidays || []).slice().sort((a, b) => a.date < b.date ? -1 : 1);
+  h += `<div class="card"><h2>Holidays</h2><p class="sub">When the store is closed, nobody is scheduled. A paid holiday counts like paid time off, so full-timers still get their usual days off that week. An unpaid one counts as one of their days off.</p>
+    ${hols.map(x => `<div class="limit">
+      <div class="row"><div class="field"><label for="hn-${x.id}">Name</label><input type="text" id="hn-${x.id}" maxlength="40" value="${esc(x.name || '')}" placeholder="Holiday name" data-chg="hol" data-id="${x.id}" data-f="name"></div>
+      <div class="field"><label for="hd-${x.id}">Date</label><input type="date" id="hd-${x.id}" value="${x.date}" data-chg="hol" data-id="${x.id}" data-f="date"></div></div>
+      <div class="field"><span class="flabel">Store</span><div class="seg"><button data-act="hol-closed" data-id="${x.id}" data-v="1" aria-pressed="${!!x.closed}">Closed</button><button data-act="hol-closed" data-id="${x.id}" data-v="0" aria-pressed="${!x.closed}">Open, holiday hours</button></div></div>
+      ${x.closed ? `<label class="check" style="margin-bottom:8px"><input type="checkbox" id="hp-${x.id}" data-chg="hol" data-id="${x.id}" data-f="paid" ${x.paid ? 'checked' : ''}> Paid holiday</label>`
+        : `<div class="row"><div class="field"><label for="hos-${x.id}">Opening shift</label><input type="time" id="hos-${x.id}" value="${x.openStart}" data-chg="hol" data-id="${x.id}" data-f="openStart"></div><div class="field"><label for="hoe-${x.id}">to</label><input type="time" id="hoe-${x.id}" value="${x.openEnd}" data-chg="hol" data-id="${x.id}" data-f="openEnd"></div></div>
+           <div class="row"><div class="field"><label for="hcs-${x.id}">Closing shift</label><input type="time" id="hcs-${x.id}" value="${x.closeStart}" data-chg="hol" data-id="${x.id}" data-f="closeStart"></div><div class="field"><label for="hce-${x.id}">to</label><input type="time" id="hce-${x.id}" value="${x.closeEnd}" data-chg="hol" data-id="${x.id}" data-f="closeEnd"></div></div>`}
+      <button class="btn small danger" data-act="hol-del" data-id="${x.id}">Remove holiday</button></div>`).join('') || '<p class="small muted" style="margin:0 0 10px">No holidays added yet.</p>'}
+    <button class="btn small" data-act="hol-add">Add a holiday</button></div>`;
   h += `<div class="card"><h2>Week A / Week B</h2><p class="sub">For limits that alternate weekly, like someone who works Saturday one week and Wednesday the next.</p>
     <p style="margin:0 0 8px">The week of <b>${weekLabel(UI.week)}</b> is <b>Week ${ctx.par}</b>.</p><button class="btn small" data-act="parity-flip">Switch A and B</button></div>`;
   h += `</div>`;
@@ -1061,13 +1102,14 @@ function renderSheet() {
     const i = ctx.P.findIndex(p => p.id === s.pid); const p = ctx.P[i]; const d = s.d;
     const cur = wk.cells[p.id][d]; const ds = dayStats(ctx, wk.cells);
     const vals = p.isMod ? ['mopen', 'open', 'close', 'mid', 'off'] : ['open', 'close', 'mid', 'off']; for (const x of S.extraShifts) if (x.group === dayGroup(d) && forWho(x, p.type)) vals.splice(vals.indexOf(x.countsAs) + 1, 0, 'x:' + x.id); if (isExtra(cur) && !vals.includes(cur)) vals.push(cur); if (p.custom[d]) vals.unshift('custom'); if (p.allowed[d][0] === 'pto' || cur === 'pto') vals.push('pto');
+    if (p.allowed[d][0] === 'hol') vals.splice(0, vals.length, 'hol');
     const mo = p.isMod && (!ds[d].moId || ds[d].moId === p.id) ? p.id : ds[d].moId;
     let h = head(`${esc(p.name)} · ${DAYS_LONG[d]}`, `${shortDate(ctx.dates[d])}${p.reason[d] ? ' · ' + esc(p.reason[d]) : ''}`);
     h += `<div class="opts">${vals.map(v => {
       const k = kindOf(p, d, v), t = timesFor(p, d, v, mo);
       const bad = !p.allowed[d].includes(baseOf(p, d, v)) && v !== 'off';
-      const lbl = v === 'custom' ? 'Limited hours' : isExtra(v) ? LABEL[k] + (EXTRA[v] && EXTRA[v].who && EXTRA[v].who !== 'all' ? ' (' + (EXTRA[v].who === 'PT' ? 'part-time' : 'full-time') + ')' : ' (extra)') : (v === 'mopen' ? 'Opening ' + esc(ANY()) : LABEL[v]);
-      return `<button class="opt ${v === 'pto' ? 'pto' : isWork(v) ? k : 'off'}" data-act="set-cell" data-v="${v}" aria-pressed="${cur === v}"><span class="k">${lbl}</span><span class="t">${t ? fmtRange(t[0], t[1]) : v === 'pto' ? 'Time off' : 'Day off'}</span>${bad ? '<span class="why">Breaks a limit</span>' : ''}</button>`;
+      const lbl = v === 'hol' ? 'Store closed' : v === 'pto' && p.ptoType[d] ? TO_NAME[p.ptoType[d]] : v === 'custom' ? 'Limited hours' : isExtra(v) ? LABEL[k] + (EXTRA[v] && EXTRA[v].who && EXTRA[v].who !== 'all' ? ' (' + (EXTRA[v].who === 'PT' ? 'part-time' : 'full-time') + ')' : ' (extra)') : (v === 'mopen' ? 'Opening ' + esc(ANY()) : LABEL[v]);
+      return `<button class="opt ${v === 'hol' ? 'hol' : v === 'pto' ? 'pto' : isWork(v) ? k : 'off'}" data-act="set-cell" data-v="${v}" aria-pressed="${cur === v}"><span class="k">${lbl}</span><span class="t">${t ? fmtRange(t[0], t[1]) : v === 'hol' ? esc((ctx.holidays[d] && ctx.holidays[d].name) || 'Holiday') : v === 'pto' ? (p.ptoType[d] === 'unpaid' ? 'Unpaid day off' : 'Paid day off') : 'Day off'}</span>${bad ? '<span class="why">Breaks a limit</span>' : ''}</button>`;
     }).join('')}</div>`;
     h += `<label class="check"><input type="checkbox" id="lockcell" data-chg="lock" ${wk.locks[p.id][d] ? 'checked' : ''}> Keep this shift when shuffling</label>`;
     sheetEl.innerHTML = h; return;
@@ -1095,8 +1137,9 @@ function renderSheet() {
       <button class="btn small danger" data-act="r-del" data-rid="${r.id}">Remove limit</button></div>`).join('');
     h += `<button class="btn small" data-act="r-add">Add a limit</button>`;
     h += `<h3 style="font-size:13px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin:18px 0 8px">Time off</h3>`;
-    h += `<div class="row" style="align-items:flex-end"><div class="field" style="margin:0"><label for="to-from">From</label><input type="date" id="to-from" value="${UI.week}"></div><div class="field" style="margin:0"><label for="to-to">To (optional)</label><input type="date" id="to-to"></div><button class="btn" data-act="to-add" style="flex:none">Add time off</button></div>`;
-    h += `<div class="chips">${timeOffRanges(p.timeOff).map(r => { const lbl = r.length === 1 ? `${shortDate(r[0])}, ${DAYS[parse(r[0]).getDay()]}` : `${shortDate(r[0])} – ${shortDate(r[r.length - 1])} · ${r.length} days`; return `<span class="xchip">${lbl}<button data-act="to-del" data-dates="${r.join(',')}" aria-label="Remove ${lbl}">×</button></span>`; }).join('') || '<span class="small muted">None booked.</span>'}</div>`;
+    h += `<div class="row" style="align-items:flex-end"><div class="field" style="margin:0"><label for="to-from">From</label><input type="date" id="to-from" value="${UI.week}"></div><div class="field" style="margin:0"><label for="to-to">To (optional)</label><input type="date" id="to-to"></div></div>
+    <div class="row" style="align-items:flex-end;margin-top:10px"><div class="field" style="margin:0"><label for="to-type">Type</label><select id="to-type">${TO_TYPES.map(([v, l]) => `<option value="${v}" ${UI.toType === v ? 'selected' : ''}>${l}${v === 'unpaid' ? ' (counts as a day off)' : ' (paid)'}</option>`).join('')}</select></div><button class="btn" data-act="to-add" style="flex:none">Add time off</button></div>`;
+    h += `<div class="chips">${timeOffRanges(p.timeOff, dt => toTypeOf(p, dt)).map(r => { const tt = toTypeOf(p, r[0]); const lbl = (r.length === 1 ? `${shortDate(r[0])}, ${DAYS[parse(r[0]).getDay()]}` : `${shortDate(r[0])} – ${shortDate(r[r.length - 1])} · ${r.length} days`) + ' · ' + TO_NAME[tt]; return `<span class="xchip${tt === 'unpaid' ? ' unpaid' : ''}">${lbl}<button data-act="to-del" data-dates="${r.join(',')}" aria-label="Remove ${lbl}">×</button></span>`; }).join('') || '<span class="small muted">None booked.</span>'}</div>`;
     h += `<div style="margin-top:20px;border-top:1px solid var(--line);padding-top:14px">${UI.confirmDel ? `<div class="confirm"><span>Remove ${esc(p.name)} from the team?</span><button class="btn danger small" data-act="p-del">Remove</button><button class="btn small" data-act="p-del-cancel">Cancel</button></div>` : `<button class="btn danger small" data-act="p-del-ask">Remove from team</button>`}</div>`;
     sheetEl.innerHTML = h; return;
   }
@@ -1115,9 +1158,9 @@ function renderSheet() {
 }
 
 /* Group booked dates into runs of consecutive days for display. */
-function timeOffRanges(dates) {
-  const out = [];
-  for (const dt of [...new Set(dates)].sort()) { const last = out[out.length - 1]; if (last && addDays(last[last.length - 1], 1) === dt) last.push(dt); else out.push([dt]); }
+function timeOffRanges(dates, typeOf) {
+  const out = [], ty = typeOf || (() => '');
+  for (const dt of [...new Set(dates)].sort()) { const last = out[out.length - 1]; if (last && addDays(last[last.length - 1], 1) === dt && ty(last[0]) === ty(dt)) last.push(dt); else out.push([dt]); }
   return out;
 }
 /* Press and hold a name in the weekend rotation, then drag it. A quick swipe still scrolls the page. */
@@ -1188,7 +1231,7 @@ function doShuffle(quiet) {
     toast(n ? `Best possible schedule made. ${n} rule${n === 1 ? '' : 's'} couldn't be met; see the list.` : 'New schedule made. All rules met.');
   }, 30);
 }
-function setWeek(ws) { UI.week = ws; S.ui = {week: ws}; save(true); render(); }
+function setWeek(ws) { UI.confirmClear = false; UI.week = ws; S.ui = {week: ws}; save(true); render(); }
 
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]'); if (!el) { if (e.target === sheetBg) closeSheet(); return; }
@@ -1217,9 +1260,12 @@ document.addEventListener('click', e => {
       let a = document.getElementById('to-from').value, b = document.getElementById('to-to').value || a;
       if (!a) break; if (b < a) [a, b] = [b, a];
       const days = []; for (let dt = a; dt <= b && days.length < 120; dt = addDays(dt, 1)) days.push(dt);
+      const tt = (document.getElementById('to-type') || {}).value || 'vacation'; UI.toType = tt;
+      P.timeOffType = P.timeOffType || {};
       const added = days.filter(dt => !P.timeOff.includes(dt)); P.timeOff.push(...added);
-      save(); renderSheet(); render(); toast(added.length ? `${added.length} day${added.length === 1 ? '' : 's'} of time off added for ${P.name}` : 'Those days were already booked'); } break;
-    case 'to-del': if (P) { const rm = new Set((el.dataset.dates || '').split(',')); P.timeOff = P.timeOff.filter(x => !rm.has(x)); save(); renderSheet(); render(); } break;
+      for (const dt of days) P.timeOffType[dt] = tt;
+      save(); renderSheet(); render(); toast(`${days.length} day${days.length === 1 ? '' : 's'} of ${TO_NAME[tt].toLowerCase()} time off saved for ${P.name}`); } break;
+    case 'to-del': if (P) { const rm = new Set((el.dataset.dates || '').split(',')); P.timeOff = P.timeOff.filter(x => !rm.has(x)); if (P.timeOffType) for (const dt of rm) delete P.timeOffType[dt]; save(); renderSheet(); render(); } break;
     case 'p-del-ask': UI.confirmDel = true; renderSheet(); break;
     case 'p-del-cancel': UI.confirmDel = false; renderSheet(); break;
     case 'p-del': if (P) { S.people = S.people.filter(x => x.id !== P.id); S.rotation = S.rotation.filter(id => id !== P.id); for (const w of Object.values(S.weeks)) { delete w.cells[P.id]; delete w.locks[P.id]; } UI.confirmDel = false; save(); closeSheet(); toast(P.name + ' removed'); } break;
@@ -1227,6 +1273,12 @@ document.addEventListener('click', e => {
     case 'whats-new': openSheet({type: 'whatsnew', all: true}); break;
     case 'pref-nav': S.prefs = Object.assign({}, S.prefs, {navLabels: el.dataset.v !== 'off'}); save(); render(); break;
     case 'pref-theme': S.prefs = Object.assign({}, S.prefs, {theme: el.dataset.v}); save(); render(); break;
+    case 'hol-add': S.holidays = S.holidays || []; S.holidays.push({id: uid(), name: '', date: UI.week, closed: true, paid: true, openStart: '09:00', openEnd: '15:00', closeStart: '12:00', closeEnd: '18:00'}); save(); render(); break;
+    case 'hol-del': S.holidays = (S.holidays || []).filter(x => x.id !== el.dataset.id); save(); render(); break;
+    case 'hol-closed': { const x = (S.holidays || []).find(z => z.id === el.dataset.id); if (x) { x.closed = el.dataset.v === '1'; save(); render(); } break; }
+    case 'clear-ask': UI.confirmClear = true; render(); break;
+    case 'clear-cancel': UI.confirmClear = false; render(); break;
+    case 'clear-week': UI.confirmClear = false; delete S.weeks[UI.week]; save(); render(); toast('Week cleared. Press Shuffle to build it again.'); break;
     case 'mod-shift': S.settings.modShift = (S.settings.modShift | 0) + (+el.dataset.v); save(); render(); break;
     case 'parity-flip': S.settings.parityFlip = !S.settings.parityFlip; save(); render(); break;
     case 'rot-back': S.settings.rotOffset = (S.settings.rotOffset | 0) - 1; save(); render(); break;
@@ -1268,6 +1320,7 @@ document.addEventListener('change', e => {
   const P = UI.sheet && UI.sheet.type === 'person' ? personById(UI.sheet.id) : null;
   const R = P && el.dataset.rid ? P.restrictions.find(r => r.id === el.dataset.rid) : null;
   const num = (v, lo, hi) => Math.min(hi, Math.max(lo, Number(v) || 0));
+  if (k === 'hol') { const x = (S.holidays || []).find(z => z.id === el.dataset.id); if (x) { const f = el.dataset.f; if (f === 'paid') x.paid = el.checked; else if (f === 'name') x.name = el.value.trim().slice(0, 40); else if (el.value) x[f] = el.value; save(); render(); } return; }
   if (k === 'mod-groups') { S.settings.modGroups = Math.min(6, Math.max(2, parseInt(el.value, 10) || 2)); save(); render(); return; }
   if (k === 'allow-mid') { S.settings.allowMid = el.checked; save(); render(); return; }
   if (k === 'budget-default') { const v = parseFloat(el.value); S.settings.budget = v > 0 ? Math.min(5000, v) : null; save(); render(); return; }
