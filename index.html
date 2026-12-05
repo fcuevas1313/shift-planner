@@ -313,7 +313,7 @@ textarea{font-family:var(--font-mono);font-size:12px;min-height:180px;resize:ver
 for (const t of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(t, e => e.preventDefault(), {passive: false});
 document.addEventListener('touchmove', e => { if (e.touches && e.touches.length > 1) e.preventDefault(); }, {passive: false});
 const KEY = 'shiftPlanner.v1';
-const APP_VERSION = '2026.12.05-2000';
+const APP_VERSION = '2026.12.05-2004';
 /* Newest first. tools/stamp_version.py fills in v: 'NEXT' with the release version when publishing. */
 const CHANGELOG = [
   {v: '2026.12.05-1956', items: [
@@ -1464,14 +1464,14 @@ const splashShowing = !!(splashEl && !splashEl.hidden);
 if (splashShowing) {
   document.getElementById('splashVer').textContent = 'Version ' + APP_VERSION;
   try { sessionStorage.setItem('shiftPlanner.splashed', '1'); } catch (e) {}
-  setTimeout(() => { splashEl.classList.add('out'); setTimeout(() => splashEl.remove(), 600); }, 2000);   // on screen for 2 seconds, then fades
+  setTimeout(() => { splashEl.classList.add('out'); setTimeout(() => splashEl.remove(), 600); }, 4000);   // on screen for 4 seconds, then fades
 } else if (splashEl) splashEl.remove();
 /* After an update, show what changed since the version this device last saw (not on a brand-new install). */
 (() => {
   let seen = null; try { seen = localStorage.getItem(SEEN_KEY); } catch (e) {}
   if (!seen && !firstRun) seen = '2026.11.25-0000';   // devices that used the app before this window existed
   try { localStorage.setItem(SEEN_KEY, APP_VERSION); } catch (e) {}
-  if (seen && APP_VERSION !== 'dev' && APP_VERSION > seen && CHANGELOG.some(e => e.v > seen)) setTimeout(() => openSheet({type: 'whatsnew', since: seen}), splashShowing ? 2600 : 600);
+  if (seen && APP_VERSION !== 'dev' && APP_VERSION > seen && CHANGELOG.some(e => e.v > seen)) setTimeout(() => openSheet({type: 'whatsnew', since: seen}), splashShowing ? 4600 : 600);
 })();
 cloudInit();
 })();
