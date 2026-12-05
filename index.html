@@ -125,13 +125,19 @@ main{padding-block:16px calc(110px + env(safe-area-inset-bottom,0px));display:fl
 .card p.sub{margin:0 0 12px;color:var(--muted);font-size:13px}
 .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:16px}
 
-.gridwrap{overflow-x:auto;background:var(--surface);border:1px solid var(--line);border-radius:var(--r)}
-table.grid{border-collapse:separate;border-spacing:0;width:100%;min-width:460px}
+.gridbox{position:relative;background:var(--surface);border:1px solid var(--line);border-radius:var(--r)}
+.gridhead{position:sticky;top:calc(env(safe-area-inset-top,0px) + var(--hdr-h,56px));z-index:4;overflow:hidden;background:var(--surface);border-radius:var(--r) var(--r) 0 0;border-bottom:1px solid var(--line)}
+.gridhead.stuck{border-radius:0;box-shadow:0 6px 12px -8px rgba(0,0,0,.35)}
+.gridwrap{overflow-x:auto;border-radius:0 0 var(--r) var(--r)}
+.grid col.c-name{width:112px}
+.sr-only{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+table.grid{border-collapse:separate;border-spacing:0;width:100%;min-width:518px;table-layout:fixed}
 .grid th,.grid td{padding:3px;border-bottom:1px solid var(--line);text-align:center}
 .grid thead th{font-size:12px;font-weight:600;color:var(--muted);padding:8px 3px 6px;background:var(--surface)}
 .grid thead th small{display:block;font-weight:400;font-family:var(--font-mono);font-size:11px}
 .grid thead th.flag{color:var(--bad)}
-.grid .namecol{position:sticky;left:0;z-index:1;background:var(--surface);text-align:left;padding:6px 8px 6px 12px;min-width:92px;border-right:1px solid var(--line)}
+.grid .namecol{position:sticky;left:0;z-index:1;background:var(--surface);text-align:left;padding:6px 8px 6px 12px;border-right:1px solid var(--line);overflow:hidden}
+.gridhead .grid thead th{border-bottom:0}
 .grid tbody tr:last-child td,.grid tbody tr:last-child th{border-bottom:0}
 .pname{font-weight:600;font-size:14px;display:flex;align-items:center;gap:5px;white-space:nowrap}
 .pname.flag{color:var(--bad)}
@@ -316,9 +322,13 @@ textarea{font-family:var(--font-mono);font-size:12px;min-height:180px;resize:ver
 for (const t of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(t, e => e.preventDefault(), {passive: false});
 document.addEventListener('touchmove', e => { if (e.touches && e.touches.length > 1) e.preventDefault(); }, {passive: false});
 const KEY = 'shiftPlanner.v1';
-const APP_VERSION = '2026.12.05-2045';
+const APP_VERSION = '2026.12.05-2101';
 /* Newest first. tools/stamp_version.py fills in v: 'NEXT' with the release version when publishing. */
 const CHANGELOG = [
+  {v: '2026.12.05-2101', items: [
+    'The days and dates now stay at the top of the schedule as you scroll down.',
+    'Duplicate a holiday with one tap (Rules → Holidays).'
+  ]},
   {v: '2026.12.05-2045', items: [
     'Fixed: date and time pickers no longer close on their own while you scroll to a time or date.',
     'You can tap the launch screen to skip it.'
@@ -889,12 +899,26 @@ function moveTabIndicator(instant) {
 }
 window.addEventListener('resize', () => moveTabIndicator(true));
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => moveTabIndicator(true));
+/* Keep the sticky day/date strip lined up with the grid: same sideways scroll, and sit right under the top bar. */
+function wireGridHead() {
+  const head = app.querySelector('.gridhead'), wrap = app.querySelector('.gridwrap'); if (!head || !wrap) return;
+  const hdr = document.querySelector('header.top');
+  const z = parseFloat(document.body.style.zoom) || 1;
+  if (hdr) document.documentElement.style.setProperty('--hdr-h', (hdr.getBoundingClientRect().height / z) + 'px');
+  wrap.addEventListener('scroll', () => { head.scrollLeft = wrap.scrollLeft; }, {passive: true});
+  head.scrollLeft = wrap.scrollLeft;
+}
+window.addEventListener('scroll', () => {
+  const head = app.querySelector('.gridhead'), hdr = document.querySelector('header.top'); if (!head || !hdr) return;
+  head.classList.toggle('stuck', head.getBoundingClientRect().top <= hdr.getBoundingClientRect().bottom + 1 && window.scrollY > 0);
+}, {passive: true});
+window.addEventListener('resize', () => { if (UI.tab === 'schedule') wireGridHead(); });
 function render() {
   if (UI.holdRender) { UI.pendingRender = true; return; }
   applyPrefs();
   for (const t of ['schedule', 'team', 'rules', 'settings']) document.getElementById('tab-' + t).setAttribute('aria-selected', UI.tab === t);
   moveTabIndicator();
-  if (UI.tab === 'schedule') app.innerHTML = renderSchedule();
+  if (UI.tab === 'schedule') { app.innerHTML = renderSchedule(); wireGridHead(); }
   else if (UI.tab === 'team') app.innerHTML = renderTeam();
   else if (UI.tab === 'rules') app.innerHTML = renderRules();
   else app.innerHTML = renderSettings();
@@ -951,9 +975,9 @@ function renderSchedule() {
   if (overBy > 0) notes.push({sev: 'note', msg: `Team hours are ${fmtH(overBy)} over this week's budget of ${fmtH(budget)}.`, refs: []});
   h += infoChips(ctx);
   h += `<div class="info">${rules.length ? `<span class="chip bad"><b style="color:inherit">${rules.length}</b> rule${rules.length === 1 ? '' : 's'} broken</span>` : `<span class="chip good">All rules met</span>`}${notes.length ? `<span class="chip warn">${notes.length} note${notes.length === 1 ? '' : 's'}</span>` : ''}<span class="chip ${overBy > 0 ? 'warn' : ''}">Team hours: <b${overBy > 0 ? ' style="color:inherit"' : ''}>${fmtH(teamHours)}</b>${budget ? ` of ${fmtH(budget)} · ${overBy > 0 ? fmtH(overBy) + ' over' : overBy < 0 ? fmtH(-overBy) + ' under' : 'on budget'}` : ''}</span><label class="chip has-input" for="wk-budget">Budget <input type="number" id="wk-budget" min="0" max="5000" step="0.5" inputmode="decimal" placeholder="none" value="${budget == null ? '' : budget}" data-chg="budget-week" aria-label="Hours budget for this week"></label>${Object.values(wk.locks).some(r => r.some(Boolean)) ? `<button class="btn small" data-act="unlock-all">Unlock all</button>` : ''}</div>`;
-  h += `<div class="gridwrap"><table class="grid"><thead><tr><th class="namecol">Team</th>`;
+  h += `<div class="gridbox"><div class="gridhead" aria-hidden="true"><table class="grid"><colgroup><col class="c-name">${DAYS.map(() => '<col>').join('')}</colgroup><thead><tr><th class="namecol">Team</th>`;
   DAYS.forEach((dn, d) => { h += `<th class="${flagDay.has(d) ? 'flag' : ''}">${dn}<small>${shortDate(ctx.dates[d]).split(' ')[1]}</small>${ctx.holidays[d] ? `<small style="color:var(--accent-text)">${ctx.closed[d] ? 'Closed' : 'Holiday'}</small>` : ''}</th>`; });
-  h += `</tr></thead><tbody>`;
+  h += `</tr></thead></table></div><div class="gridwrap"><table class="grid"><colgroup><col class="c-name">${DAYS.map(() => '<col>').join('')}</colgroup><thead class="sr-only"><tr><th>Team</th>${DAYS.map((dn, d) => `<th>${DAYS_LONG[d]} ${shortDate(ctx.dates[d])}</th>`).join('')}</tr></thead><tbody>`;
   ctx.P.forEach((p, i) => {
     const per = S.people[i];
     h += `<tr><th class="namecol"><div class="pname ${flagRow.has(p.id) ? 'flag' : ''}">${esc(p.name)}${p.isMod ? `<span class="tag">${esc(SHORT(RN(p.role)))}${per.modGroup === 'none' ? '' : ' ' + esc(per.modGroup)}</span>` : ''}${p.type === 'PT' ? '<span class="tag">PT</span>' : ''}</div><div class="pmeta">${fmtH(ps[i].h)}h / ${p.maxHours}</div></th>`;
@@ -972,7 +996,7 @@ function renderSchedule() {
   h += `<tr><th class="namecol">Openers</th>${ds.map(x => `<td class="${x.o < st.minOpen ? 'short' : ''}">${x.o}</td>`).join('')}</tr>`;
   h += `<tr><th class="namecol">Closers</th>${ds.map(x => `<td class="${x.c < st.minClose ? 'short' : ''}">${x.c}</td>`).join('')}</tr>`;
   if (ds.some(x => x.m)) h += `<tr><th class="namecol">Mids</th>${ds.map(x => `<td>${x.m || ''}</td>`).join('')}</tr>`;
-  h += `</tfoot></table></div>`;
+  h += `</tfoot></table></div></div>`;
   h += `<div class="legend"><span><span class="sw" style="background:var(--open-bg)"></span>Open</span><span><span class="sw" style="background:var(--close-bg)"></span>Close</span><span><span class="sw" style="background:var(--mid-bg)"></span>Mid</span><span><span class="sw" style="background:var(--pto-bg)"></span>Time off</span><span>${ANY().length <= 5 ? esc(ANY()) : '●'} = opening ${esc(ANY())}</span><span>* = limited hours</span><span>Tap a shift to change it. Changed shifts get locked so Shuffle keeps them.</span></div>`;
   if (rules.length || notes.length) {
     h += `<div class="card"><h2>Check before you finalize</h2><p class="sub">Red items break a rule. Amber items are worth a look.</p><ul class="issues">${[...rules, ...notes].map(x => `<li class="${x.sev}"><span class="dot"></span><span>${esc(x.msg)}</span></li>`).join('')}</ul></div>`;
@@ -1059,7 +1083,7 @@ function renderRules() {
       ${x.closed ? `<label class="check" style="margin-bottom:8px"><input type="checkbox" id="hp-${x.id}" data-chg="hol" data-id="${x.id}" data-f="paid" ${x.paid ? 'checked' : ''}> Paid holiday</label>`
         : `<div class="row"><div class="field"><label for="hos-${x.id}">Opening shift</label><input type="time" id="hos-${x.id}" value="${x.openStart}" data-chg="hol" data-id="${x.id}" data-f="openStart"></div><div class="field"><label for="hoe-${x.id}">to</label><input type="time" id="hoe-${x.id}" value="${x.openEnd}" data-chg="hol" data-id="${x.id}" data-f="openEnd"></div></div>
            <div class="row"><div class="field"><label for="hcs-${x.id}">Closing shift</label><input type="time" id="hcs-${x.id}" value="${x.closeStart}" data-chg="hol" data-id="${x.id}" data-f="closeStart"></div><div class="field"><label for="hce-${x.id}">to</label><input type="time" id="hce-${x.id}" value="${x.closeEnd}" data-chg="hol" data-id="${x.id}" data-f="closeEnd"></div></div>`}
-      <button class="btn small danger" data-act="hol-del" data-id="${x.id}">Remove holiday</button></div>`).join('') || '<p class="small muted" style="margin:0 0 10px">No holidays added yet.</p>'}
+      <div class="confirm" style="margin-top:0"><button class="btn small" data-act="hol-dup" data-id="${x.id}">Duplicate</button><button class="btn small danger" data-act="hol-del" data-id="${x.id}">Remove holiday</button></div></div>`).join('') || '<p class="small muted" style="margin:0 0 10px">No holidays added yet.</p>'}
     <button class="btn small" data-act="hol-add">Add a holiday</button></div>`;
   h += `<div class="card"><h2>Week A / Week B</h2><p class="sub">For limits that alternate weekly, like someone who works Saturday one week and Wednesday the next.</p>
     <p style="margin:0 0 8px">The week of <b>${weekLabel(UI.week)}</b> is <b>Week ${ctx.par}</b>.</p><button class="btn small" data-act="parity-flip">Switch A and B</button></div>`;
@@ -1386,6 +1410,7 @@ document.addEventListener('click', e => {
     case 'pref-nav': S.prefs = Object.assign({}, S.prefs, {navLabels: el.dataset.v !== 'off'}); save(); render(); break;
     case 'pref-theme': S.prefs = Object.assign({}, S.prefs, {theme: el.dataset.v}); save(); render(); break;
     case 'hol-add': S.holidays = S.holidays || []; S.holidays.push({id: uid(), name: '', date: UI.week, closed: true, paid: true, openStart: '09:00', openEnd: '15:00', closeStart: '12:00', closeEnd: '18:00'}); save(); render(); break;
+    case 'hol-dup': { const x = (S.holidays || []).find(z => z.id === el.dataset.id); if (x) { S.holidays.push(Object.assign({}, x, {id: uid(), date: addDays(x.date, 1)})); save(); render(); toast('Holiday copied to the next day. Change its date if needed.'); } break; }
     case 'hol-del': S.holidays = (S.holidays || []).filter(x => x.id !== el.dataset.id); save(); render(); break;
     case 'hol-closed': { const x = (S.holidays || []).find(z => z.id === el.dataset.id); if (x) { x.closed = el.dataset.v === '1'; save(); render(); } break; }
     case 'export-pdf': exportPdf(); break;
