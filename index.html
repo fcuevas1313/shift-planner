@@ -261,6 +261,14 @@ textarea{font-family:var(--font-mono);font-size:12px;min-height:180px;resize:ver
 .opt.pto{background:var(--pto-bg);color:var(--pto-fg)}
 .opt.hol{background:var(--surface-2);color:var(--muted)}
 .opt[aria-pressed="true"]{border-color:var(--ink)}
+.splash{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#0b0b0c;color:#f4f4f2;transition:opacity .45s ease,visibility 0s linear .45s}
+.splash.out{opacity:0;visibility:hidden}
+.splash-mark{width:84px;height:84px;border-radius:22px;background:#161618;border:1px solid #2f2f33;display:grid;place-items:center;animation:splashIn .7s cubic-bezier(.2,.8,.2,1.15) both}
+.splash-name{font-weight:700;font-size:22px;letter-spacing:-.01em;animation:splashUp .6s .12s ease-out both}
+.splash-ver{font-family:var(--font-mono);font-size:12px;color:#a3a3a7;min-height:1em;animation:splashUp .6s .22s ease-out both}
+@keyframes splashIn{from{opacity:0;transform:scale(.6)}to{opacity:1;transform:scale(1)}}
+@keyframes splashUp{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.splash-mark,.splash-name,.splash-ver{animation:none}.splash{transition-duration:.15s}}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(100px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:14px;z-index:30;max-width:calc(100% - 32px)}
 .empty{text-align:center;padding:32px 16px}
 .empty p{color:var(--muted);margin:6px 0 16px}
@@ -271,6 +279,12 @@ textarea{font-family:var(--font-mono);font-size:12px;min-height:180px;resize:ver
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
 
+<div class="splash" id="splash" aria-hidden="true">
+  <div class="splash-mark"><svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="#c4ff1a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4M7 13h4M7 17h7"/></svg></div>
+  <div class="splash-name">Shift Planner</div>
+  <div class="splash-ver" id="splashVer"></div>
+</div>
+<script>try { if (sessionStorage.getItem('shiftPlanner.splashed')) document.getElementById('splash').hidden = true; } catch (e) {}</script>
 <header class="top">
   <div class="wrap">
     <div class="top-row">
@@ -299,9 +313,12 @@ textarea{font-family:var(--font-mono);font-size:12px;min-height:180px;resize:ver
 for (const t of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(t, e => e.preventDefault(), {passive: false});
 document.addEventListener('touchmove', e => { if (e.touches && e.touches.length > 1) e.preventDefault(); }, {passive: false});
 const KEY = 'shiftPlanner.v1';
-const APP_VERSION = '2026.12.05-1908';
+const APP_VERSION = '2026.12.05-1956';
 /* Newest first. tools/stamp_version.py fills in v: 'NEXT' with the release version when publishing. */
 const CHANGELOG = [
+  {v: '2026.12.05-1956', items: [
+    'A launch screen with the Shift Planner logo and version appears when you first open the app.'
+  ]},
   {v: '2026.12.05-1858', items: [
     'Export PDF: save the week on the Schedule tab as a printable PDF (next to Shuffle).'
   ]},
@@ -1441,12 +1458,21 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && UI.sheet) 
 
 save(true); render();
 if (firstRun) doShuffle(true);
+/* Launch screen: logo, name and version, once per session. */
+const splashEl = document.getElementById('splash');
+const splashShowing = !!(splashEl && !splashEl.hidden);
+if (splashShowing) {
+  document.getElementById('splashVer').textContent = 'Version ' + APP_VERSION;
+  try { sessionStorage.setItem('shiftPlanner.splashed', '1'); } catch (e) {}
+  const quick = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  setTimeout(() => { splashEl.classList.add('out'); setTimeout(() => splashEl.remove(), 600); }, quick ? 500 : 1050);
+} else if (splashEl) splashEl.remove();
 /* After an update, show what changed since the version this device last saw (not on a brand-new install). */
 (() => {
   let seen = null; try { seen = localStorage.getItem(SEEN_KEY); } catch (e) {}
   if (!seen && !firstRun) seen = '2026.11.25-0000';   // devices that used the app before this window existed
   try { localStorage.setItem(SEEN_KEY, APP_VERSION); } catch (e) {}
-  if (seen && APP_VERSION !== 'dev' && APP_VERSION > seen && CHANGELOG.some(e => e.v > seen)) setTimeout(() => openSheet({type: 'whatsnew', since: seen}), 600);
+  if (seen && APP_VERSION !== 'dev' && APP_VERSION > seen && CHANGELOG.some(e => e.v > seen)) setTimeout(() => openSheet({type: 'whatsnew', since: seen}), splashShowing ? 1600 : 600);
 })();
 cloudInit();
 })();
