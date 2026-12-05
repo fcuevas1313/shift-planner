@@ -299,7 +299,7 @@ textarea{font-family:var(--font-mono);font-size:12px;min-height:180px;resize:ver
 for (const t of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(t, e => e.preventDefault(), {passive: false});
 document.addEventListener('touchmove', e => { if (e.touches && e.touches.length > 1) e.preventDefault(); }, {passive: false});
 const KEY = 'shiftPlanner.v1';
-const APP_VERSION = '2026.12.05-1858';
+const APP_VERSION = '2026.12.05-1908';
 /* Newest first. tools/stamp_version.py fills in v: 'NEXT' with the release version when publishing. */
 const CHANGELOG = [
   {v: '2026.12.05-1858', items: [
@@ -1007,7 +1007,7 @@ function renderRules() {
     <p class="small muted" style="margin:0 0 8px">A firm limit: Shuffle never goes over it.</p>
     <div class="field" style="max-width:260px"><label for="maxOpen">Most openers on one day</label><input type="number" id="maxOpen" min="0" max="20" value="${st.maxOpen == null ? 6 : st.maxOpen}" data-chg="setting" data-k="maxOpen"></div>
     <p class="small muted" style="margin:0 0 8px">Shuffle spreads extra openers evenly across the week and tries to stay at or under this number. Set it to 0 to turn the limit off.</p>
-    <p class="small muted" style="margin:0">If a day falls short, Shuffle adds a mid shift to fill the gap.</p></div>`;
+</div>`;
   const nG = groupCount(), letters = groupLetters();
   const members = g => S.people.filter(p => MGR(p.role) && p.modGroup === g).map(p => esc(p.name)).join(', ') || 'Nobody yet';
   const gstate = g => g === ctx.modOff ? ['weekend off', 'Off Fri and Sat (and next Sunday)']
