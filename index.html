@@ -267,7 +267,7 @@ textarea{font-family:var(--font-mono);font-size:12px;min-height:180px;resize:ver
 .muted{color:var(--muted)}
 .small{font-size:13px}
 .confirm{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;font-size:14px}
-@media (max-width:520px){.actions{margin-left:0;width:100%}.actions .btn{flex:1;justify-content:center}.weeknav{width:100%;justify-content:space-between}}
+@media (max-width:520px){.actions{margin-left:0;width:100%}.actions .btn{flex:1;justify-content:center;white-space:nowrap}.actions .btn.primary{flex-basis:100%}.weeknav{width:100%;justify-content:space-between}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
 
@@ -299,9 +299,12 @@ textarea{font-family:var(--font-mono);font-size:12px;min-height:180px;resize:ver
 for (const t of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(t, e => e.preventDefault(), {passive: false});
 document.addEventListener('touchmove', e => { if (e.touches && e.touches.length > 1) e.preventDefault(); }, {passive: false});
 const KEY = 'shiftPlanner.v1';
-const APP_VERSION = '2026.12.02-0002';
+const APP_VERSION = '2026.12.05-1858';
 /* Newest first. tools/stamp_version.py fills in v: 'NEXT' with the release version when publishing. */
 const CHANGELOG = [
+  {v: '2026.12.05-1858', items: [
+    'Export PDF: save the week on the Schedule tab as a printable PDF (next to Shuffle).'
+  ]},
   {v: '2026.12.02-0002', items: [
     'Clear week: empty every shift for a week and start fresh (next to Shuffle).',
     'Time off now has a type: vacation, personal and floating holiday are paid days, so full-timers still get their usual days off. Unpaid counts as one of their days off.',
@@ -889,6 +892,7 @@ function weekBar(withActions) {
     ${withActions ? `<div class="actions">
       <button class="btn primary" data-act="shuffle" ${UI.busy ? 'disabled' : ''}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>${UI.busy ? 'Shuffling…' : 'Shuffle'}</button>
       <button class="btn" data-act="clear-ask" ${S.weeks[UI.week] ? '' : 'hidden'}>Clear week</button>
+      <button class="btn" data-act="export-pdf" ${S.weeks[UI.week] ? '' : 'hidden'} ${UI.exporting ? 'disabled' : ''}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>${UI.exporting ? 'Preparing…' : 'Export PDF'}</button>
     </div>` : ''}
   </div>`;
 }
@@ -1212,6 +1216,88 @@ document.addEventListener('mousemove', e => { if (Drag.li) dragMove(e.clientX, e
 document.addEventListener('mouseup', dragEnd);
 document.addEventListener('contextmenu', e => { if (rotItem(e.target)) e.preventDefault(); });
 
+/* Save a generated file: Claude's download prompt inside claude.ai, a normal browser download on its own site. */
+function saveFile(name, data, mime) {
+  if (Cloud.dl) return Cloud.dl.save({filename: name, data}).then(() => true, err => { if (err && err.code === 'declined') return false; throw err; });
+  if (window.top !== window) return Promise.reject(new Error('download unavailable'));
+  const a = document.createElement('a'); a.href = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], {type: mime})); a.download = name;
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+  return Promise.resolve(true);
+}
+
+/* PDF export: the week on the schedule as a printable landscape page, built on this device with jsPDF. */
+const PDF_LIBS = ['https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js', 'https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js'];
+const loadScript = src => new Promise((res, rej) => { const el = document.createElement('script'); el.src = src; el.onload = res; el.onerror = () => rej(new Error('load ' + src)); document.head.appendChild(el); });
+async function pdfLib() {
+  if (!(window.jspdf && window.jspdf.jsPDF)) await loadScript(PDF_LIBS[0]);
+  if (!window.jspdf.jsPDF.API.autoTable) await loadScript(PDF_LIBS[1]);
+  return window.jspdf.jsPDF;
+}
+async function exportPdf() {
+  const ws = UI.week, wk = S.weeks[ws]; if (!wk || UI.exporting) return;
+  UI.exporting = true; render();
+  try {
+    const JsPDF = await pdfLib();
+    const ctx = buildCtx(ws); normalizeWeek(ctx, wk);
+    const ds = dayStats(ctx, wk.cells), ps = personStats(ctx, wk.cells), st = S.settings;
+    const doc = new JsPDF({orientation: 'landscape', unit: 'pt', format: 'letter'});
+    const W = doc.internal.pageSize.getWidth(), M = 36;
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.setTextColor(13, 13, 14);
+    doc.text('Schedule · ' + weekLabel(ws), M, M + 6);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(92, 94, 97);
+    const hol = ctx.holidays.map((x, d) => x ? `${x.name || 'Holiday'} (${DAYS[d]}, ${x.closed ? (x.paid ? 'closed, paid' : 'closed, unpaid') : 'holiday hours'})` : '').filter(Boolean);
+    doc.text(['Sunday to Saturday · Week ' + ctx.par + (hol.length ? ' · ' + hol.join('; ') : '')], M, M + 22);
+    const FILL = {open: [255, 240, 209], close: [228, 228, 244], mid: [217, 240, 234], pto: [251, 226, 229], hol: [236, 236, 234], off: [255, 255, 255]};
+    const kinds = [];
+    const body = ctx.P.map((p, i) => {
+      const rk = [];
+      const cells = DAYS.map((_, d) => {
+        const v = wk.cells[p.id][d], k = kindOf(p, d, v), t = isWork(v) ? timesFor(p, d, v, ds[d].moId) : null;
+        let label = v === 'hol' ? 'Closed' : v === 'pto' ? (p.ptoType[d] ? TO_SHORT[p.ptoType[d]] : 'PTO') : LABEL[k] || 'Off';
+        if (v === 'mopen') label = 'Open (' + ANY() + ')';
+        if (v === 'custom' || isExtra(v)) label += '*';
+        rk.push(v === 'hol' ? 'hol' : v === 'pto' ? 'pto' : isWork(v) ? k : 'off');
+        return t ? label + '\n' + fmtRange(t[0], t[1]) : label;
+      });
+      kinds.push(rk);
+      const tag = p.isMod ? ' · ' + SHORT(RN(p.role)) : p.type === 'PT' ? ' · PT' : '';
+      return [p.name + tag, ...cells, fmtH(ps[i].h) + (p.isAbom ? '*' : '')];
+    });
+    const foot = [['Openers', ...ds.map((x, d) => ctx.closed[d] ? '-' : String(x.o)), ''], ['Closers', ...ds.map((x, d) => ctx.closed[d] ? '-' : String(x.c)), '']];
+    doc.autoTable({
+      startY: M + 34, margin: {left: M, right: M},
+      head: [['Name', ...DAYS.map((dn, d) => dn + ' ' + parse(ctx.dates[d]).getDate()), 'Hours']],
+      body, foot, theme: 'grid',
+      styles: {font: 'helvetica', fontSize: 8, cellPadding: 4, valign: 'middle', halign: 'center', lineColor: [217, 217, 213], lineWidth: 0.5, textColor: [13, 13, 14]},
+      headStyles: {fillColor: [13, 13, 14], textColor: [255, 255, 255], fontStyle: 'bold'},
+      footStyles: {fillColor: [244, 244, 242], textColor: [13, 13, 14], fontStyle: 'bold'},
+      columnStyles: Object.assign({0: {halign: 'left', cellWidth: 104, fontStyle: 'bold'}, 8: {cellWidth: 44}}, Object.fromEntries(DAYS.map((_, d) => [d + 1, {cellWidth: (W - 2 * M - 104 - 44) / 7}]))),
+      didParseCell: h => {
+        if (h.section !== 'body' || h.column.index < 1 || h.column.index > 7) return;
+        const k = kinds[h.row.index][h.column.index - 1];
+        h.cell.styles.fillColor = FILL[k] || FILL.off;
+        if (k === 'off' || k === 'hol') h.cell.styles.textColor = [139, 141, 144];
+      }
+    });
+    const y = doc.lastAutoTable.finalY + 18;
+    const teamHours = ctx.P.reduce((sum, p, i) => sum + (p.isAbom ? 0 : ps[i].h), 0);
+    const budget = wk.budget != null ? wk.budget : (st.budget || null);
+    doc.setFontSize(10); doc.setTextColor(13, 13, 14); doc.setFont('helvetica', 'bold');
+    doc.text(`Team hours: ${fmtH(teamHours)}` + (budget ? ` of ${fmtH(budget)} budget (${teamHours > budget ? fmtH(teamHours - budget) + ' over' : teamHours < budget ? fmtH(budget - teamHours) + ' under' : 'on budget'})` : ''), M, y);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(92, 94, 97);
+    const notes = [];
+    if (ctx.P.some(p => p.isAbom)) notes.push(`* after hours: ${RN('ABOM')} and ${RN('BOM')} hours are not counted in team hours.`);
+    notes.push('* after a shift: limited hours or an added shift time. Hours are paid hours after lunch.');
+    doc.text(notes, M, y + 14);
+    doc.text(`Shift Planner · version ${APP_VERSION} · made ${new Date().toLocaleString()}`, W - M, doc.internal.pageSize.getHeight() - 20, {align: 'right'});
+    const blob = doc.output('blob'), name = `schedule-${ws}.pdf`;
+    const ok = await saveFile(name, blob, 'application/pdf');
+    if (ok) toast('PDF saved');
+  } catch (e) {
+    toast("Couldn't create the PDF. Check your internet connection and try again.");
+  } finally { UI.exporting = false; render(); }
+}
+
 /* ---------- actions ---------- */
 let toastT;
 function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 2800); }
@@ -1276,6 +1362,7 @@ document.addEventListener('click', e => {
     case 'hol-add': S.holidays = S.holidays || []; S.holidays.push({id: uid(), name: '', date: UI.week, closed: true, paid: true, openStart: '09:00', openEnd: '15:00', closeStart: '12:00', closeEnd: '18:00'}); save(); render(); break;
     case 'hol-del': S.holidays = (S.holidays || []).filter(x => x.id !== el.dataset.id); save(); render(); break;
     case 'hol-closed': { const x = (S.holidays || []).find(z => z.id === el.dataset.id); if (x) { x.closed = el.dataset.v === '1'; save(); render(); } break; }
+    case 'export-pdf': exportPdf(); break;
     case 'clear-ask': UI.confirmClear = true; render(); break;
     case 'clear-cancel': UI.confirmClear = false; render(); break;
     case 'clear-week': UI.confirmClear = false; delete S.weeks[UI.week]; save(); render(); toast('Week cleared. Press Shuffle to build it again.'); break;
