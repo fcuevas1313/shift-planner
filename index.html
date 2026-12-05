@@ -316,9 +316,13 @@ textarea{font-family:var(--font-mono);font-size:12px;min-height:180px;resize:ver
 for (const t of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(t, e => e.preventDefault(), {passive: false});
 document.addEventListener('touchmove', e => { if (e.touches && e.touches.length > 1) e.preventDefault(); }, {passive: false});
 const KEY = 'shiftPlanner.v1';
-const APP_VERSION = '2026.12.05-2018';
+const APP_VERSION = '2026.12.05-2045';
 /* Newest first. tools/stamp_version.py fills in v: 'NEXT' with the release version when publishing. */
 const CHANGELOG = [
+  {v: '2026.12.05-2045', items: [
+    'Fixed: date and time pickers no longer close on their own while you scroll to a time or date.',
+    'You can tap the launch screen to skip it.'
+  ]},
   {v: '2026.12.05-1956', items: [
     'A launch screen with the Shift Planner logo and version appears when you first open the app.'
   ]},
@@ -886,6 +890,7 @@ function moveTabIndicator(instant) {
 window.addEventListener('resize', () => moveTabIndicator(true));
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => moveTabIndicator(true));
 function render() {
+  if (UI.holdRender) { UI.pendingRender = true; return; }
   applyPrefs();
   for (const t of ['schedule', 'team', 'rules', 'settings']) document.getElementById('tab-' + t).setAttribute('aria-selected', UI.tab === t);
   moveTabIndicator();
@@ -1119,6 +1124,7 @@ const sheetBg = document.getElementById('sheetBg'), sheetEl = document.getElemen
 function openSheet(s) { UI.sheet = s; renderSheet(); sheetBg.hidden = false; }
 function closeSheet() { UI.sheet = null; sheetBg.hidden = true; sheetEl.innerHTML = ''; render(); }
 function renderSheet() {
+  if (UI.holdRender) { UI.pendingRender = true; return; }
   const s = UI.sheet; if (!s) return;
   const head = (t, sub) => `<div class="sheet-head"><div><h2>${t}</h2>${sub ? `<p>${sub}</p>` : ''}</div><button class="iconbtn" data-act="close-sheet" aria-label="Close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`;
   if (s.type === 'cell') {
@@ -1423,6 +1429,13 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => {
   const el = e.target.closest('[data-chg]'); if (!el) return;
+  if (el.matches('input[type=date], input[type=time]') && document.activeElement === el && !UI.holdRender) {
+    UI.holdRender = el;
+    el.addEventListener('blur', () => {
+      UI.holdRender = null;
+      if (UI.pendingRender) { UI.pendingRender = false; if (UI.sheet) renderSheet(); render(); }
+    }, {once: true});
+  }
   const k = el.dataset.chg;
   const P = UI.sheet && UI.sheet.type === 'person' ? personById(UI.sheet.id) : null;
   const R = P && el.dataset.rid ? P.restrictions.find(r => r.id === el.dataset.rid) : null;
